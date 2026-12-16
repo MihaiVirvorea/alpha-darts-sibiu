@@ -111,7 +111,7 @@ function Header({ route }) {
     <header className="header">
       <div className="container header-inner">
         <a className="brand" href="#acasa" aria-label="Alpha Darts Sibiu — acasă">
-          <img src="/images/alpha-logo.png" alt="" />
+          <img src="/images/alpha-darts-sibiu.png" alt="" />
           <span><strong>Alpha Darts</strong><small>Liga Sibiu · 2026</small></span>
         </a>
         <nav className={open ? 'nav nav-open' : 'nav'} onClick={() => setOpen(false)}>
@@ -125,12 +125,34 @@ function Header({ route }) {
   )
 }
 
+const partners = [
+  { name: 'Silvana Caffe-Pub', logo: 'silvana.png', height: 30, href: 'https://www.facebook.com/profile.php?id=100057303765565' },
+  { name: 'Private Society Events', logo: 'private-society-events.png', height: 60, href: 'https://www.facebook.com/profile.php?id=61567108509858' },
+  { name: 'Crama Oprișor', logo: 'crama-oprisor.png', height: 54 },
+  { name: 'Farel DSL', logo: 'farel-dsl.png', height: 22 },
+  { name: "Lay's", logo: 'lays.png', height: 38 },
+]
+
+function Partners() {
+  return (
+    <section className="container partners" aria-labelledby="partners-title">
+      <h2 id="partners-title">Parteneri</h2>
+      <ul>
+        {partners.map(({ name, logo, height, href }) => {
+          const image = <img src={`/images/parteneri/${logo}`} alt={name} style={{ height }} />
+          return <li key={name}>{href ? <a href={href} target="_blank" rel="noreferrer">{image}</a> : image}</li>
+        })}
+      </ul>
+    </section>
+  )
+}
+
 function Footer() {
   return (
     <footer className="footer">
       <div className="container footer-inner">
         <div className="footer-brand">
-          <img src="/images/alpha-logo.png" alt="Alpha Darts Sibiu" />
+          <img src="/images/alpha-darts-sibiu.png" alt="Alpha Darts Sibiu" />
           <div><strong>Alpha Darts Sibiu</strong><span>Liga 2026 · rezultate oficiale</span></div>
         </div>
         <div className="footer-venue">
@@ -145,6 +167,7 @@ function Footer() {
           </div>
         </div>
       </div>
+      <Partners />
     </footer>
   )
 }
