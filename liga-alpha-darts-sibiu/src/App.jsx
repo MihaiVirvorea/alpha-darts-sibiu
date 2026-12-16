@@ -1,508 +1,758 @@
 import { useEffect, useMemo, useState } from 'react'
 import {
+  ArrowDown,
   ArrowLeft,
-  ArrowDownRight,
-  ArrowUpRight,
-  CalendarDays,
-  ChevronRight,
-  Crosshair,
+  ArrowRight,
+  ArrowUp,
+  ChevronDown,
   ExternalLink,
-  Flame,
   MapPin,
-  Medal,
-  Menu,
-  Sparkles,
-  Swords,
-  Target,
+  Minus,
+  Search,
   Trophy,
-  UsersRound,
-  X,
-  Zap,
 } from 'lucide-react'
-import editionOne from '../results_editia_1.json'
-import editionTwo from '../results_editia_2.json'
-import editionThree from '../results_editia_3.json'
-import editionFour from '../results_editia_4.json'
+import {
+  POINT_SCALE,
+  bracketsOf,
+  editionResults,
+  editions,
+  formatDate,
+  formatNumber,
+  formatShortDate,
+  initials,
+  isPlayedMatch,
+  keyOf,
+  latestEdition,
+  playerMatches,
+  seasonStats,
+  standingOf,
+  standings,
+} from './data.js'
 
-const editions = [
-  {
-    ...editionOne,
-    title: 'Cupa Alpha Darts',
-    editionLabel: 'Ediția 01',
-    venue: 'Kub Social Club, Sibiu',
-    cover: '/images/edition1/edition-1-podium.jpeg',
-    action: '/images/edition1/edition-1-action.jpeg',
-  },
-  {
-    ...editionTwo,
-    title: 'Cupa Alpha Darts',
-    editionLabel: 'Ediția 02',
-    venue: 'Silvana Caffe-Pub, Sibiu',
-    cover: '/images/edition2/edition-2-podium.jpeg',
-    action: '/images/edition2/edition-2-action.jpeg',
-  },
-  {
-    ...editionThree,
-    title: 'Cupa Alpha Darts',
-    editionLabel: 'Ediția 03',
-    venue: 'Sibiu',
-    cover: '/images/edition3/WhatsApp%20Image%202026-10-10%20at%2001.00.59.jpeg',
-    action: '/images/edition3/WhatsApp%20Image%202026-10-10%20at%2000.05.43.jpeg',
-  },
-  {
-    ...editionFour,
-    title: 'Cupa Alpha Darts',
-    editionLabel: 'Ediția 04',
-    venue: 'Silvana Caffe-Pub, Sibiu',
-    cover: '/images/edition4/Alpha%20Darts%20Sibiu%20Award%20Ceremony.png',
-    action: '/images/edition4/Alpha%20Darts%20Sibiu%20Award%20Ceremony.png',
-  },
-]
+/* ---------- routing ---------- */
 
-const placePoints = (place) => {
-  if (place == null) return 10
-  if (place === 1) return 100
-  if (place === 2) return 80
-  if (place === 3) return 70
-  if (place === 4) return 60
-  if (place <= 8) return 45
-  if (place <= 16) return 30
-  if (place <= 32) return 20
-  return 10
+const parseHash = () => {
+  const hash = decodeURIComponent(window.location.hash.slice(1))
+  if (hash.startsWith('jucator=')) return { view: 'player', player: hash.slice(8) }
+  if (hash.startsWith('editia-')) return { view: 'edition', edition: Number(hash.slice(7)) || latestEdition.edition }
+  if (hash === 'editii') return { view: 'edition', edition: latestEdition.edition }
+  if (hash === 'regulament') return { view: 'rules' }
+  return { view: 'home', anchor: hash }
 }
 
-const scorePlayer = (player) => {
-  const placement = placePoints(player.rank_final)
-  const oneEighties = player.score_180s * 10
-  const finish = player.high_finish >= 100 ? player.high_finish / 10 : 0
-  const average = player.three_darts_average / 10
+const playerHref = (name) => `#jucator=${encodeURIComponent(name)}`
 
-  return {
-    ...player,
-    placement,
-    oneEighties,
-    finish,
-    average,
-    points: placement + oneEighties + finish + average,
-  }
+/* ---------- small pieces ---------- */
+
+function PlayerLink({ name, className = '' }) {
+  return <a className={`player-link ${className}`} href={playerHref(name)} onClick={(event) => event.stopPropagation()}>{name}</a>
 }
 
-const rankValue = (place) => place ?? Number.POSITIVE_INFINITY
-const placeBadge = (place) => (place == null ? 'x' : Math.min(place, 4))
-
-const formatNumber = (value, digits = 2) =>
-  new Intl.NumberFormat('ro-RO', { minimumFractionDigits: digits, maximumFractionDigits: digits }).format(value)
-
-const formatDate = (date) =>
-  new Intl.DateTimeFormat('ro-RO', { day: '2-digit', month: 'long', year: 'numeric' }).format(
-    new Date(`${date}T12:00:00`),
-  )
-
-const formatShortDate = (date) => {
-  const value = new Date(`${date}T12:00:00`)
-  const day = new Intl.DateTimeFormat('ro-RO', { day: '2-digit' }).format(value)
-  const month = new Intl.DateTimeFormat('ro-RO', { month: 'short' }).format(value).replace('.', '').toLocaleUpperCase('ro-RO')
-  return `${day} ${month} · ${value.getFullYear()}`
+function Avatar({ name, size = 'md', place }) {
+  return <span className={`avatar avatar-${size} ${place && place <= 3 ? `avatar-p${place}` : ''}`} aria-hidden="true">{initials(name)}</span>
 }
 
-const normalizeName = (name = '') => name.trim().toLocaleLowerCase('ro-RO')
-const isBracketPlayer = (player) => Boolean(player?.id && player?.name)
-const getBracketMatches = (edition) => [
-  ...(edition.brackets.winners ?? edition.brackets.winners_bracket ?? []),
-  ...(edition.brackets.losers ?? edition.brackets.losers_bracket ?? []),
-]
-const playerFromHash = () => new URLSearchParams(window.location.hash.slice(1)).get('jucator')
-
-function PlayerProfile({ playerName, leaderboard, onBack }) {
-  const playerKey = normalizeName(playerName)
-  const standing = leaderboard.find((player) => normalizeName(player.name) === playerKey)
-  const playerRank = leaderboard.findIndex((player) => normalizeName(player.name) === playerKey) + 1
-  const editionResults = editions
-    .map((edition) => {
-      const result = edition.results.find((player) => normalizeName(player.name) === playerKey)
-      return result ? { edition, ...scorePlayer(result) } : null
-    })
-    .filter(Boolean)
-
-  const matches = editions.flatMap((edition) =>
-    getBracketMatches(edition)
-      .filter((match) => isBracketPlayer(match.player1) && isBracketPlayer(match.player2))
-      .filter((match) => normalizeName(match.player1.name) === playerKey || normalizeName(match.player2.name) === playerKey)
-      .map((match) => {
-        const own = normalizeName(match.player1.name) === playerKey ? match.player1 : match.player2
-        const opponent = own === match.player1 ? match.player2 : match.player1
-        return { edition, ...match, own, opponent, won: own.is_winner === true }
-      }),
-  )
-
-  const headToHead = [...matches.reduce((opponents, match) => {
-    const key = normalizeName(match.opponent.name)
-    const current = opponents.get(key) ?? { name: match.opponent.name, matches: 0, wins: 0, losses: 0, legsFor: 0, legsAgainst: 0 }
-    current.matches += 1
-    current.wins += match.won ? 1 : 0
-    current.losses += match.won ? 0 : 1
-    current.legsFor += match.own.score ?? 0
-    current.legsAgainst += match.opponent.score ?? 0
-    opponents.set(key, current)
-    return opponents
-  }, new Map()).values()].sort((a, b) => b.matches - a.matches || b.wins - a.wins)
-
-  const wins = matches.filter((match) => match.won).length
-  const losses = matches.length - wins
-  const winRate = matches.length ? (wins / matches.length) * 100 : null
-  const highFinish = Math.max(0, ...editionResults.map((result) => result.high_finish))
-  const matchAverages = matches.map((match) => match.own.avg).filter((average) => average != null)
-  const bestMatchAverage = matchAverages.length ? Math.max(...matchAverages) : null
-
+function Movement({ value }) {
+  if (value == null) return <span className="move move-new" title="Nou în clasament după ultima ediție">nou</span>
+  if (value === 0) return <span className="move move-same" title="Aceeași poziție ca după ediția anterioară"><Minus size={12} /></span>
+  const up = value > 0
+  const count = Math.abs(value)
   return (
-    <div className="site-shell profile-page">
-      <div className="noise" aria-hidden="true" />
-      <header className="topbar container">
-        <a className="brand" href="#acasa" onClick={onBack} aria-label="Alpha Darts Sibiu — Acasă">
-          <img src="/images/alpha-logo.png" alt="Alpha Darts Sibiu" />
-          <span className="brand-divider" />
-          <span className="brand-copy">LIGA<br /><strong>2026</strong></span>
-        </a>
-        <button className="back-button" type="button" onClick={onBack}><ArrowLeft size={17} /> Înapoi la clasament</button>
-      </header>
-      <main className="player-profile container">
-        <section className="profile-hero">
-          <div className="profile-hero-mark">{playerName.split(' ').map((name) => name[0]).join('')}</div>
-          <div className="profile-heading">
-            <p className="eyebrow">FIȘA JUCĂTORULUI · SEZON 2026</p>
-            <h1>{playerName.split(' ')[0]}<br /><em>{playerName.split(' ').slice(1).join(' ')}</em></h1>
-          </div>
-          <div className="profile-ranking"><span>LOC ÎN CLASAMENT</span><strong>#{String(playerRank).padStart(2, '0')}</strong><small>{formatNumber(standing?.points ?? 0)} puncte</small></div>
-        </section>
+    <span className={`move ${up ? 'move-up' : 'move-down'}`} title={`${up ? 'Urcă' : 'Coboară'} ${count} ${count === 1 ? 'loc' : 'locuri'} față de ediția anterioară`}>
+      {up ? <ArrowUp size={12} /> : <ArrowDown size={12} />}{count}
+    </span>
+  )
+}
 
-        <section className="profile-stat-grid">
-          <article><span>MECIURI JUCATE</span><strong>{matches.length}</strong><small>bye-urile nu se includ</small></article>
-          <article><span>BILANȚ MECIURI</span><strong className="win-loss"><i>{wins}W</i> – {losses}L</strong><small>în bracketurile edițiilor</small></article>
-          <article><span>CEA MAI BUNĂ MEDIE</span><strong>{bestMatchAverage == null ? '—' : formatNumber(bestMatchAverage)}</strong><small>dintr-un meci jucat</small></article>
-          <article><span>PARTICIPĂRI</span><strong>{editionResults.length}<small>/{editions.length}</small></strong><small>ediții Alpha Darts</small></article>
-          <article><span>HIGH FINISH</span><strong>{highFinish || '—'}</strong><small>cel mai mare checkout</small></article>
-          <article><span>WIN RATE</span><strong>{winRate == null ? '—' : `${formatNumber(winRate)}%`}</strong><small>meciuri din bracket · fără bye-uri</small></article>
-        </section>
+function PlaceBadge({ place }) {
+  return <span className={`place place-${place != null && place <= 3 ? place : 'n'}`}>{place ?? '—'}</span>
+}
 
-        <section className="profile-section">
-          <div className="profile-section-heading"><div><p className="eyebrow">REZULTATE PE EDIȚII</p><h2>Parcursul din <em>2026.</em></h2></div></div>
-          <div className="edition-results-grid">
-            {editionResults.map((result) => (
-              <article className="profile-edition-card" key={result.edition.edition}>
-                <div
-                  className={`profile-place profile-place-${placeBadge(result.rank_final)}`}
-                  aria-label={`Locul ${result.rank_final} în clasamentul ediției ${result.edition.edition}`}
-                >
-                  <span>LOCUL</span><strong>{result.rank_final ?? '—'}</strong>
-                </div>
-                <div><span>{result.edition.editionLabel} · {formatDate(result.edition.date)}</span><h3>{result.edition.title}</h3><p>{result.edition.venue}</p></div>
-                <div className="profile-edition-score"><strong>{formatNumber(result.points)}</strong><span>puncte</span></div>
-                <div className="profile-edition-details"><span>AVG. <b>{formatNumber(result.three_darts_average)}</b></span><span>180 <b>{result.score_180s}</b></span><span>HIGH FINISH <b>{result.high_finish || '—'}</b></span></div>
-              </article>
-            ))}
-          </div>
-        </section>
+function PointsBar({ placement, bonus, max }) {
+  return (
+    <span className="points-bar" title={`Loc: ${formatNumber(placement)} · Bonusuri: ${formatNumber(bonus)}`}>
+      <span className="seg seg-place" style={{ width: `${(placement / max) * 100}%` }} />
+      <span className="seg seg-bonus" style={{ width: `${(bonus / max) * 100}%` }} />
+    </span>
+  )
+}
 
-        <section className="profile-section profile-dual-grid">
-          <div className="h2h-card">
-            <div className="profile-section-heading"><div><p className="eyebrow">HEAD TO HEAD</p><h2>Față în <em>față.</em></h2></div><Swords size={25} /></div>
-            <div className="h2h-table">
-              <div className="h2h-head"><span>ADVERSAR</span><span>W–L</span><span>LEGS</span></div>
-              {headToHead.map((opponent) => <div className="h2h-row" key={opponent.name}><span>{opponent.name}</span><strong><i>{opponent.wins}W</i> – {opponent.losses}L</strong><span>{opponent.legsFor}–{opponent.legsAgainst}</span></div>)}
-              {!headToHead.length && <p className="empty-copy">Nu există meciuri înregistrate încă.</p>}
-            </div>
-          </div>
-          <div className="match-history-card">
-            <div className="profile-section-heading"><div><p className="eyebrow">ISTORIC MECIURI</p><h2>Fiecare <em>săgeată.</em></h2></div></div>
-            <div className="match-list">
-              {matches.sort((a, b) => b.edition.edition - a.edition.edition || b.round_index - a.round_index).map((match) => (
-                <div className="match-row" key={`${match.edition.edition}-${match.match_id}`}>
-                  <span className={match.won ? 'match-form win' : 'match-form loss'}>{match.won ? 'W' : 'L'}</span>
-                  <div><strong>vs. {match.opponent.name}</strong><span>{match.edition.editionLabel} · {match.round_name}</span><small className="match-averages"><b>{playerName}</b> {match.own.avg == null ? '—' : formatNumber(match.own.avg)} <i>vs</i> <b>{match.opponent.name}</b> {match.opponent.avg == null ? '—' : formatNumber(match.opponent.avg)}</small></div>
-                  <b>{match.own.score ?? '—'}–{match.opponent.score ?? '—'}</b>
-                </div>
-              ))}
-              {!matches.length && <p className="empty-copy">Nu există meciuri înregistrate încă.</p>}
-            </div>
-            <p className="bye-note">* Bye-urile sunt afișate în bracket, dar nu intră în bilanț sau head-to-head.</p>
-          </div>
-        </section>
-      </main>
-      <footer className="footer container"><img src="/images/alpha-logo.png" alt="Alpha Darts Sibiu" /><p>ALPHA DARTS SIBIU · LIGA 2026</p><button type="button" onClick={onBack}>Înapoi la clasament <ArrowLeft size={15} /></button></footer>
+function Legend() {
+  return (
+    <div className="legend">
+      <span><i className="swatch swatch-place" /> Puncte din loc</span>
+      <span><i className="swatch swatch-bonus" /> Bonusuri (180, finish 100+, medie)</span>
     </div>
   )
 }
 
-function App() {
-  const [activeEdition, setActiveEdition] = useState(() => editions.at(-1).edition)
-  const [menuOpen, setMenuOpen] = useState(false)
-  const [showAllPlayers, setShowAllPlayers] = useState(false)
-  const [selectedPlayer, setSelectedPlayer] = useState(playerFromHash)
-  useEffect(() => {
-    const syncProfileFromHash = () => setSelectedPlayer(playerFromHash())
-    window.addEventListener('hashchange', syncProfileFromHash)
-    return () => window.removeEventListener('hashchange', syncProfileFromHash)
-  }, [])
-  const currentEdition = editions.find((edition) => edition.edition === activeEdition) ?? editions.at(-1)
-  const latestEdition = editions.at(-1)
-  const latestWinner = latestEdition.results.find((player) => player.rank_final === 1)
-  const currentResults = useMemo(
-    () => currentEdition.results.map(scorePlayer).sort((a, b) => rankValue(a.rank_final) - rankValue(b.rank_final) || b.points - a.points),
-    [currentEdition],
+function Breakdown({ result }) {
+  return (
+    <div className="breakdown">
+      <div><span>Locul {result.rank_final ?? '—'}</span><b>{formatNumber(result.placement)}</b></div>
+      <div><span>{result.score_180s} × 180</span><b>+{formatNumber(result.oneEighties)}</b></div>
+      <div><span>Finish {result.high_finish || '—'}{result.high_finish && result.high_finish < 100 ? ' (sub 100)' : ''}</span><b>+{formatNumber(result.finish)}</b></div>
+      <div><span>Medie {formatNumber(result.three_darts_average, 2)}</span><b>+{formatNumber(result.average)}</b></div>
+      <div className="breakdown-total"><span>Total</span><b>{formatNumber(result.points)}</b></div>
+    </div>
   )
-  const leaderboard = useMemo(() => {
-    const players = new Map()
-    editions.forEach((edition) => {
-      edition.results.map(scorePlayer).forEach((player) => {
-        const key = player.name.trim().toLocaleLowerCase('ro-RO')
-        const current = players.get(key) ?? {
-          name: player.name,
-          points: 0,
-          tournaments: 0,
-          oneEighties: 0,
-          averageSum: 0,
-        }
-        current.points += player.points
-        current.tournaments += 1
-        current.oneEighties += player.score_180s
-        current.averageSum += player.three_darts_average
-        players.set(key, current)
-      })
-    })
-    return [...players.values()]
-      .map((player) => ({ ...player, average: player.averageSum / player.tournaments }))
-      .sort((a, b) => b.points - a.points || b.average - a.average)
-  }, [])
+}
 
-  const podium = [1, 2, 3].map((place) => currentResults.find((player) => player.rank_final === place))
-  const uniquePlayers = leaderboard.length
-  const total180s = editions.flatMap((edition) => edition.results).reduce((sum, player) => sum + player.score_180s, 0)
-  const openPlayer = (name) => {
-    window.location.hash = `jucator=${encodeURIComponent(name)}`
-    setSelectedPlayer(name)
-    window.scrollTo({ top: 0, behavior: 'smooth' })
-  }
-  const closePlayer = () => {
-    window.location.hash = 'clasament'
-    setSelectedPlayer(null)
-  }
+/* ---------- layout ---------- */
 
-  if (selectedPlayer) return <PlayerProfile playerName={selectedPlayer} leaderboard={leaderboard} onBack={closePlayer} />
+function Header({ route }) {
+  const [open, setOpen] = useState(false)
+  const links = [
+    { href: '#clasament', label: 'Clasament', active: route.view === 'home' || route.view === 'player' },
+    { href: `#editia-${latestEdition.edition}`, label: 'Ediții', active: route.view === 'edition' },
+    { href: '#regulament', label: 'Regulament', active: route.view === 'rules' },
+  ]
+  return (
+    <header className="header">
+      <div className="container header-inner">
+        <a className="brand" href="#acasa" aria-label="Alpha Darts Sibiu — acasă">
+          <img src="/images/alpha-logo.png" alt="" />
+          <span><strong>Alpha Darts</strong><small>Liga Sibiu · 2026</small></span>
+        </a>
+        <nav className={open ? 'nav nav-open' : 'nav'} onClick={() => setOpen(false)}>
+          {links.map((link) => <a key={link.label} href={link.href} className={link.active ? 'active' : ''}>{link.label}</a>)}
+        </nav>
+        <button className="menu-button" type="button" onClick={() => setOpen((value) => !value)} aria-expanded={open} aria-label="Meniu">
+          <span /><span />
+        </button>
+      </div>
+    </header>
+  )
+}
+
+function Footer() {
+  return (
+    <footer className="footer">
+      <div className="container footer-inner">
+        <div className="footer-brand">
+          <img src="/images/alpha-logo.png" alt="Alpha Darts Sibiu" />
+          <div><strong>Alpha Darts Sibiu</strong><span>Liga 2026 · rezultate oficiale</span></div>
+        </div>
+        <div className="footer-venue">
+          <MapPin size={16} />
+          <div>
+            <strong>Silvana Caffe-Pub</strong>
+            <span>Complex Cedonia, Sibiu. Mulțumim partenerilor pentru infrastructura și echipamentele de joc.</span>
+            <div className="footer-links">
+              <a href="https://www.facebook.com/profile.php?id=100057303765565" target="_blank" rel="noreferrer">Silvana Caffe-Pub <ExternalLink size={12} /></a>
+              <a href="https://www.facebook.com/profile.php?id=61567108509858" target="_blank" rel="noreferrer">Private Society Events <ExternalLink size={12} /></a>
+            </div>
+          </div>
+        </div>
+      </div>
+    </footer>
+  )
+}
+
+/* ---------- home ---------- */
+
+function SeasonOverview() {
+  const leader = standings[0]
+  const second = standings[1]
+  const podium = editionResults(latestEdition).slice(0, 3)
+  return (
+    <section className="overview container">
+      <div className="overview-main">
+        <p className="kicker">Sezonul 2026 · după {latestEdition.label}</p>
+        <h1>Liga Alpha Darts Sibiu</h1>
+        <p className="lede">Clasamentul general adună punctele din fiecare ediție: locul final plus bonusuri pentru 180, finish-uri de 100+ și medie.</p>
+
+        <div className="leader-card">
+          <Avatar name={leader.name} size="lg" place={1} />
+          <div className="leader-copy">
+            <span className="label">Lider în clasament</span>
+            <PlayerLink name={leader.name} className="leader-name" />
+            <span className="muted">{leader.tournaments} ediții · {leader.wins} {leader.wins === 1 ? 'titlu' : 'titluri'} · medie {formatNumber(leader.average, 2)}</span>
+          </div>
+          <div className="leader-points">
+            <strong>{formatNumber(leader.points)}</strong>
+            <span>+{formatNumber(leader.points - second.points)} față de locul 2</span>
+          </div>
+        </div>
+
+        <div className="kpis">
+          <div><strong>{editions.length}</strong><span>ediții jucate</span></div>
+          <div><strong>{seasonStats.players}</strong><span>jucători</span></div>
+          <div><strong>{seasonStats.oneEighties}</strong><span>aruncări de 180</span></div>
+          <div><strong>{formatNumber(seasonStats.bestAverage.three_darts_average, 2)}</strong><span>cea mai bună medie · {seasonStats.bestAverage.name}, {seasonStats.bestAverage.edition.short}</span></div>
+        </div>
+      </div>
+
+      <a className="latest-card" href={`#editia-${latestEdition.edition}`}>
+        <div className="latest-image"><img src={latestEdition.cover} alt={`Podiumul ${latestEdition.label}`} /></div>
+        <div className="latest-body">
+          <span className="label">Ultima ediție · {formatDate(latestEdition.date)}</span>
+          <h2>{latestEdition.title} · {latestEdition.label}</h2>
+          <p className="muted with-icon"><MapPin size={13} /> {latestEdition.venue}</p>
+          <ol className="mini-podium">
+            {podium.map((player) => (
+              <li key={player.name}><PlaceBadge place={player.rank_final} /><span>{player.name}</span><b>{formatNumber(player.points)} pct</b></li>
+            ))}
+          </ol>
+          <span className="text-link">Rezultate și bracket <ArrowRight size={14} /></span>
+        </div>
+      </a>
+    </section>
+  )
+}
+
+function StandingsTable() {
+  const [query, setQuery] = useState('')
+  const [showAll, setShowAll] = useState(false)
+  const [expanded, setExpanded] = useState(null)
+  const max = standings[0].points
+  const filtered = standings.filter((player) => keyOf(player.name).includes(keyOf(query)))
+  const visible = query || showAll ? filtered : filtered.slice(0, 16)
 
   return (
-    <div className="site-shell">
-      <div className="noise" aria-hidden="true" />
-      <header className="topbar container">
-        <a className="brand" href="#acasa" aria-label="Alpha Darts Sibiu — Acasă">
-          <img src="/images/alpha-logo.png" alt="Alpha Darts Sibiu" />
-          <span className="brand-divider" />
-          <span className="brand-copy">LIGA<br /><strong>2026</strong></span>
-        </a>
-        <nav className={menuOpen ? 'nav nav-open' : 'nav'}>
-          <a href="#clasament" onClick={() => setMenuOpen(false)}>Clasament</a>
-          <a href="#editii" onClick={() => setMenuOpen(false)}>Ediții</a>
-          <a href="#regulament" onClick={() => setMenuOpen(false)}>Regulament</a>
-          <a className="nav-cta" href="#editii" onClick={() => setMenuOpen(false)}>Vezi rezultatele <ChevronRight size={16} /></a>
-        </nav>
-        <button className="menu-button" onClick={() => setMenuOpen((value) => !value)} aria-label="Deschide meniul">
-          {menuOpen ? <X size={22} /> : <Menu size={22} />}
-        </button>
-      </header>
+    <section id="clasament" className="container section">
+      <div className="section-head">
+        <div>
+          <p className="kicker">Clasament general</p>
+          <h2>Cine conduce sezonul</h2>
+        </div>
+        <label className="search">
+          <Search size={16} />
+          <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Caută jucător" aria-label="Caută jucător" />
+        </label>
+      </div>
+      <Legend />
 
-      <main>
-        <section id="acasa" className="hero container">
-          <div className="hero-copy reveal">
-            <div className="eyebrow"><span className="live-dot" /> SEZON ACTIV · 2026</div>
-            <p className="hero-kicker">CUPA</p>
-            <h1>ALPHA<br /><em>DARTS</em></h1>
-            <p className="hero-description">Fiecare săgeată contează. Urmărește parcursul jucătorilor, statisticile și lupta pentru primul loc în liga Alpha Darts Sibiu.</p>
-            <div className="hero-actions">
-              <a href="#clasament" className="button button-primary">Clasament general <ArrowDownRight size={18} /></a>
-              <a href="#editii" className="button button-ghost">Rezultate ediții</a>
-            </div>
-            <div className="hero-metrics">
-              <div><strong>{String(editions.length).padStart(2, '0')}</strong><span>ediții jucate</span></div>
-              <div><strong>{uniquePlayers}</strong><span>jucători în clasament</span></div>
-              <div><strong>{total180s}</strong><span>aruncări de 180</span></div>
-            </div>
-          </div>
-          <div className="hero-visual reveal-delay">
-            <div className="hero-image-wrap">
-              <img src={latestEdition.action} alt={`Acțiune de la ${latestEdition.editionLabel} Alpha Darts`} />
-            </div>
-            <div className="edition-stamp">
-              <span>ULTIMA EDIȚIE</span>
-              <strong>{String(latestEdition.edition).padStart(2, '0')}</strong>
-              <small>{formatShortDate(latestEdition.date)}</small>
-            </div>
-            <div className="hero-caption"><Trophy size={17} /> {latestWinner?.name} câștigă Ediția {latestEdition.edition}</div>
-            <div className="dart-orbit" aria-hidden="true"><Target size={26} /></div>
-          </div>
-        </section>
-
-        <section id="clasament" className="leaderboard-section container section">
-          <div className="section-heading">
-            <div>
-              <p className="eyebrow">CLASAMENT GENERAL</p>
-              <h2>Race to <em>the top.</em></h2>
-            </div>
-            <div className="season-chip"><CalendarDays size={15} /> Sezon 2026</div>
-          </div>
-
-          <div className="leaderboard-layout">
-            <article className="leader-feature">
-              <div className="feature-topline"><span>LEADER ACTUAL</span><Sparkles size={18} /></div>
-              <div className="feature-rank">01</div>
-              <div className="feature-player">
-                <div className="player-mark">{leaderboard[0]?.name.split(' ').map((name) => name[0]).join('')}</div>
-                <div><button className="player-link feature-player-link" type="button" onClick={() => openPlayer(leaderboard[0]?.name)}><h3>{leaderboard[0]?.name}</h3></button><p>{leaderboard[0]?.tournaments} participări · {leaderboard[0]?.oneEighties} × 180 · AVG. {formatNumber(leaderboard[0]?.average ?? 0)}</p></div>
+      <div className="table standings" role="table" aria-label="Clasament general" style={{ "--eds": editions.length }}>
+        <div className="tr th" role="row">
+          <span role="columnheader">#</span>
+          <span role="columnheader">Jucător</span>
+          {editions.map((edition) => <span role="columnheader" className="col-ed num" key={edition.edition} title={`${edition.label} · ${formatDate(edition.date)}`}>{edition.short}</span>)}
+          <span role="columnheader" className="col-bar">Compoziție</span>
+          <span role="columnheader" className="num">Puncte</span>
+          <span role="columnheader" className="num col-gap">Dif.</span>
+          <span aria-hidden="true" />
+        </div>
+        {visible.map((player) => {
+          const isOpen = expanded === player.key
+          return (
+            <div className={`row-group ${isOpen ? 'open' : ''}`} key={player.key}>
+              <div className="tr clickable" role="row" onClick={() => setExpanded(isOpen ? null : player.key)} aria-expanded={isOpen}>
+                <span className="rank-cell"><b>{player.rank}</b><Movement value={player.movement} /></span>
+                <span className="name-cell">
+                  <Avatar name={player.name} place={player.rank} />
+                  <span className="name-stack">
+                    <PlayerLink name={player.name} />
+                    <small>{player.tournaments}/{editions.length} ediții · medie {formatNumber(player.average, 2)}{player.oneEighties ? ` · ${player.oneEighties}×180` : ''}</small>
+                  </span>
+                </span>
+                {editions.map((edition) => {
+                  const result = player.byEdition[edition.edition]
+                  return (
+                    <span className="col-ed ed-cell num" key={edition.edition}>
+                      {result ? <><b>{formatNumber(result.points, 0)}</b><small className={result.rank_final <= 3 ? `podium-${result.rank_final}` : ''}>loc {result.rank_final}</small></> : <em>—</em>}
+                    </span>
+                  )
+                })}
+                <span className="col-bar"><PointsBar placement={player.placement} bonus={player.bonus} max={max} /></span>
+                <strong className="num total">{formatNumber(player.points)}</strong>
+                <span className="num col-gap muted">{player.gap ? `−${formatNumber(player.gap)}` : '—'}</span>
+                <span className="chev"><ChevronDown size={16} /></span>
               </div>
-              <div className="feature-points"><strong>{formatNumber(leaderboard[0]?.points ?? 0)}</strong><span>puncte</span></div>
-              <div className="feature-line"><span style={{ width: '100%' }} /></div>
-              <p className="feature-note"><Flame size={16} /> Poziția se actualizează după fiecare ediție.</p>
-            </article>
+              {isOpen && (
+                <div className="row-detail">
+                  <div className="detail-grid">
+                    {editions.map((edition) => {
+                      const result = player.byEdition[edition.edition]
+                      return (
+                        <div className="detail-card" key={edition.edition}>
+                          <span className="label">{edition.label} · {formatShortDate(edition.date)}</span>
+                          {result ? <Breakdown result={result} /> : <p className="muted">Nu a participat</p>}
+                        </div>
+                      )
+                    })}
+                  </div>
+                  <a className="text-link" href={playerHref(player.name)}>Fișa completă a jucătorului <ArrowRight size={14} /></a>
+                </div>
+              )}
+            </div>
+          )
+        })}
+        {!visible.length && <p className="empty">Niciun jucător nu se potrivește căutării.</p>}
+      </div>
+      {!query && filtered.length > 16 && (
+        <button className="button-secondary" type="button" onClick={() => setShowAll((value) => !value)}>
+          {showAll ? 'Arată doar primii 16' : `Arată toți cei ${filtered.length} jucători`}
+        </button>
+      )}
+      <p className="footnote">Săgețile arată mișcarea față de clasamentul de după {editions.at(-2)?.label}. Apasă pe un rând ca să vezi cum s-au strâns punctele.</p>
+    </section>
+  )
+}
 
-            <div className="leaderboard-table-wrap">
-              <div className="table-labels"><span>LOC</span><span>JUCĂTOR</span><span>PUNCTE</span><span>ED.</span><span>AVG. 3 DARTS</span></div>
-              {leaderboard.slice(1, showAllPlayers ? undefined : 9).map((player, index) => (
-                <div className="leader-row" key={player.name}>
-                  <span className="rank">{String(index + 2).padStart(2, '0')}</span>
-                  <button className="row-player player-link" type="button" onClick={() => openPlayer(player.name)}><i>{player.name.split(' ').map((name) => name[0]).join('')}</i>{player.name}</button>
-                  <strong>{formatNumber(player.points)}</strong>
-                  <span>{player.tournaments}/{editions.length}</span>
-                  <span>{formatNumber(player.average)}</span>
+/* ---------- edition ---------- */
+
+function Bracket({ matches }) {
+  const rounds = useMemo(() => {
+    const byRound = new Map()
+    matches.filter(isPlayedMatch).forEach((match) => {
+      const round = byRound.get(match.round_index) ?? { name: match.round_name, matches: [] }
+      round.matches.push(match)
+      byRound.set(match.round_index, round)
+    })
+    return [...byRound.entries()].sort((a, b) => a[0] - b[0]).map(([, round]) => round)
+  }, [matches])
+
+  if (!rounds.length) return <p className="empty">Nu există meciuri înregistrate pentru acest bracket.</p>
+
+  return (
+    <>
+      <p className="footnote">Sunt afișate doar meciurile jucate; bye-urile sunt ascunse. Derulează orizontal pentru rundele următoare.</p>
+      <div className="bracket" tabIndex={0} aria-label="Bracket">
+        {rounds.map((round) => (
+          <div className="round" key={round.name}>
+            <h4>{round.name}<small>{round.matches.length} {round.matches.length === 1 ? 'meci' : 'meciuri'}</small></h4>
+            <div className="round-matches">
+              {round.matches.map((match) => (
+                <div className="match" key={match.match_id}>
+                  {[match.player1, match.player2].map((player) => (
+                    <div className={`match-side ${player.is_winner ? 'winner' : ''}`} key={player.id}>
+                      <PlayerLink name={player.name} />
+                      <span className="match-avg">{player.avg == null ? '' : formatNumber(player.avg, 2)}</span>
+                      <b>{player.score ?? '—'}</b>
+                    </div>
+                  ))}
                 </div>
               ))}
-              <button className="all-players" type="button" onClick={() => setShowAllPlayers((value) => !value)}>
-                {showAllPlayers ? 'Restrânge clasamentul' : 'Vezi toți jucătorii'}
-                {showAllPlayers ? <ArrowUpRight size={16} /> : <ArrowDownRight size={16} />}
-              </button>
             </div>
           </div>
-        </section>
+        ))}
+      </div>
+    </>
+  )
+}
 
-        <section id="editii" className="edition-section section">
-          <div className="container">
-            <div className="section-heading edition-heading">
-              <div>
-                <p className="eyebrow">ARHIVA SEZONULUI</p>
-                <h2>Rezultatele <em>edițiilor.</em></h2>
-              </div>
-              <div className="edition-switch" role="tablist" aria-label="Alege ediția">
-                {editions.map((edition) => (
-                  <button key={edition.edition} className={activeEdition === edition.edition ? 'active' : ''} onClick={() => setActiveEdition(edition.edition)} role="tab" aria-selected={activeEdition === edition.edition}>
-                    <span>{edition.editionLabel}</span><strong>{edition.date.slice(5).replace('-', '.')}</strong>
-                  </button>
-                ))}
-              </div>
-            </div>
+function ResultsTable({ rows, firstColumn, label }) {
+  return (
+    <div className="table edition-table" role="table" aria-label={label}>
+      <div className="tr th" role="row">
+        <span>Loc</span><span>{firstColumn}</span><span className="num">Pct. loc</span><span className="num">180</span><span className="num">Finish</span><span className="num">Medie</span><span className="num">Total</span>
+      </div>
+      {rows.map(({ key, result, title, subtitle }) => (
+        <div className="tr" role="row" key={key}>
+          <span><PlaceBadge place={result.rank_final} /></span>
+          <span className="name-cell"><span className="name-stack">{title}<small>{subtitle}</small></span></span>
+          <span className="num">{formatNumber(result.placement, 0)}</span>
+          <span className={`num ${result.score_180s ? 'hot' : 'muted'}`}>{result.score_180s ? <>{result.score_180s}<small> +{result.oneEighties}</small></> : '—'}</span>
+          <span className={`num ${result.finish ? 'hot' : 'muted'}`}>{result.high_finish || '—'}{result.finish ? <small> +{formatNumber(result.finish)}</small> : null}</span>
+          <span className="num">{formatNumber(result.three_darts_average, 2)}</span>
+          <strong className="num total">{formatNumber(result.points)}</strong>
+        </div>
+      ))}
+    </div>
+  )
+}
 
-            <div className="edition-showcase" key={currentEdition.edition}>
-              <article className="edition-story">
-                <img src={currentEdition.cover} alt={`Podium ${currentEdition.editionLabel}`} />
-                <div className="story-shade" />
-                <div className="story-content">
-                  <span>{currentEdition.editionLabel} · {formatDate(currentEdition.date)}</span>
-                  <h3>{currentEdition.title}</h3>
-                  <p><Crosshair size={15} /> {currentEdition.venue}</p>
-                </div>
-              </article>
-              <div className="podium">
-                <div className="podium-heading"><Trophy size={18} /> PODIUMUL EDIȚIEI</div>
-                <div className="podium-cards">
-                  {[podium[1], podium[0], podium[2]].map((player) => {
-                    const position = player.rank_final
-                    return <div className={`podium-card place-${position}`} key={player.name}>
-                      <div className="medal">{position === 1 ? <Trophy size={20} /> : <Medal size={20} />}</div>
-                      <span>LOCUL {position}</span>
-                      <button className="player-link podium-player-link" type="button" onClick={() => openPlayer(player.name)}><h4>{player.name}</h4></button>
-                      <strong>{formatNumber(player.points)} <small>pct</small></strong>
-                      <p>AVG. {formatNumber(player.three_darts_average)}</p>
-                    </div>
-                  })}
-                </div>
-                <div className="edition-mini-stats">
-                  <div><UsersRound size={17} /><span><b>{currentResults.length}</b> participanți</span></div>
-                  <div><Zap size={17} /><span><b>{currentResults.reduce((sum, player) => sum + player.score_180s, 0)}</b> aruncări de 180</span></div>
-                  <div><Target size={17} /><span><b>{formatNumber(Math.max(...currentResults.map((player) => player.three_darts_average)))}</b> cea mai bună medie</span></div>
-                </div>
-              </div>
-            </div>
+function EditionPage({ editionNumber }) {
+  const edition = editions.find((item) => item.edition === editionNumber) ?? latestEdition
+  const results = useMemo(() => editionResults(edition), [edition])
+  const [tab, setTab] = useState('results')
+  const { winners, losers } = bracketsOf(edition)
+  const podium = [results[1], results[0], results[2]].filter(Boolean)
+  const playedMatches = [...winners, ...losers].filter(isPlayedMatch).length
+  const bestAverage = results.reduce((best, player) => (player.three_darts_average > best.three_darts_average ? player : best))
+  const bestFinish = results.reduce((best, player) => (player.high_finish > best.high_finish ? player : best))
 
-            <div className="results-card">
-              <div className="results-title">
-                <div><span>CLASAMENT FINAL</span><h3>{currentEdition.title} <em>{currentEdition.editionLabel}</em></h3></div>
-                <div className="results-title-actions">
-                  <p>Actualizat după încheierea turneului</p>
-                  {currentEdition['full-results-url'] && (
-                    <a href={currentEdition['full-results-url']} target="_blank" rel="noreferrer">
-                      Vezi rezultatele complete pe N01 <ExternalLink size={14} />
-                    </a>
-                  )}
-                </div>
+  return (
+    <main className="container page">
+      <div className="edition-tabs" role="tablist" aria-label="Alege ediția">
+        {editions.map((item) => (
+          <a key={item.edition} href={`#editia-${item.edition}`} role="tab" aria-selected={item.edition === edition.edition} className={item.edition === edition.edition ? 'active' : ''}>
+            <b>{item.label}</b><small>{formatShortDate(item.date)}</small>
+          </a>
+        ))}
+      </div>
+
+      <section className="edition-hero">
+        <div className="edition-photo"><img src={edition.cover} alt={`Podiumul ${edition.label}`} /></div>
+        <div className="edition-info">
+          <p className="kicker">{edition.label} · {formatDate(edition.date)}</p>
+          <h1>{edition.title}</h1>
+          <p className="muted with-icon"><MapPin size={14} /> {edition.venue}</p>
+          <div className="podium">
+            {podium.map((player) => (
+              <a className={`podium-step step-${player.rank_final}`} key={player.name} href={playerHref(player.name)}>
+                <Avatar name={player.name} size="lg" place={player.rank_final} />
+                <span className="podium-place">{player.rank_final === 1 ? <Trophy size={13} /> : null}Locul {player.rank_final}</span>
+                <strong>{player.name}</strong>
+                <small>{formatNumber(player.points)} pct</small>
+              </a>
+            ))}
+          </div>
+          {edition['full-results-url'] && (
+            <a className="text-link" href={edition['full-results-url']} target="_blank" rel="noreferrer">Rezultatele complete pe N01 <ExternalLink size={13} /></a>
+          )}
+        </div>
+      </section>
+
+      <div className="kpis kpis-row">
+        <div><strong>{results.length}</strong><span>participanți</span></div>
+        <div><strong>{playedMatches}</strong><span>meciuri jucate</span></div>
+        <div><strong>{results.reduce((sum, player) => sum + player.score_180s, 0)}</strong><span>aruncări de 180</span></div>
+        <div><strong>{formatNumber(bestAverage.three_darts_average, 2)}</strong><span>cea mai bună medie · {bestAverage.name}</span></div>
+        <div><strong>{bestFinish.high_finish}</strong><span>high finish · {bestFinish.name}</span></div>
+      </div>
+
+      <div className="segmented" role="tablist">
+        {[['results', 'Clasament final'], ['winners', 'Winners bracket'], ['losers', 'Losers bracket']].map(([value, label]) => (
+          <button key={value} type="button" role="tab" aria-selected={tab === value} className={tab === value ? 'active' : ''} onClick={() => setTab(value)}>{label}</button>
+        ))}
+      </div>
+
+      {tab === 'results' && (
+        <ResultsTable
+          label={`Clasament final ${edition.label}`}
+          firstColumn="Jucător"
+          rows={results.map((result) => ({
+            key: result.name,
+            result,
+            title: <PlayerLink name={result.name} />,
+            subtitle: `${result.matches_won}/${result.matches_played} meciuri câștigate`,
+          }))}
+        />
+      )}
+      {tab === 'winners' && <Bracket matches={winners} />}
+      {tab === 'losers' && <Bracket matches={losers} />}
+    </main>
+  )
+}
+
+/* ---------- player charts ---------- */
+
+const CHART = { w: 440, h: 220, top: 28, right: 16, bottom: 30, left: 40 }
+
+function useTooltip() {
+  const [tip, setTip] = useState(null)
+  const show = (event, content) => {
+    const box = event.currentTarget.closest('.chart').getBoundingClientRect()
+    setTip({ x: event.clientX - box.left, y: event.clientY - box.top, flip: event.clientX - box.left > box.width * 0.6, content })
+  }
+  return [tip, show, () => setTip(null)]
+}
+
+function Tooltip({ tip }) {
+  if (!tip) return null
+  return <div className={`tooltip ${tip.flip ? 'flip' : ''}`} style={{ left: tip.x, top: tip.y }}>{tip.content}</div>
+}
+
+function AverageChart({ player }) {
+  const [tip, show, hide] = useTooltip()
+  const points = editions.map((edition, index) => ({ edition, index, result: player.byEdition[edition.edition] }))
+  const values = points.filter((point) => point.result).map((point) => point.result.three_darts_average)
+  const lo = Math.max(0, Math.floor((Math.min(...values) - 5) / 10) * 10)
+  const hi = Math.ceil((Math.max(...values) + 5) / 10) * 10
+  const innerW = CHART.w - CHART.left - CHART.right
+  const innerH = CHART.h - CHART.top - CHART.bottom
+  const x = (index) => CHART.left + 24 + (index / Math.max(editions.length - 1, 1)) * (innerW - 48)
+  const y = (value) => CHART.top + innerH - ((value - lo) / (hi - lo)) * innerH
+  const ticks = Array.from({ length: (hi - lo) / 10 + 1 }, (_, i) => lo + i * 10)
+
+  const segments = []
+  let current = []
+  points.forEach((point) => {
+    if (point.result) current.push(point)
+    else if (current.length) { segments.push(current); current = [] }
+  })
+  if (current.length) segments.push(current)
+
+  return (
+    <div className="chart" onMouseLeave={hide}>
+      <svg viewBox={`0 0 ${CHART.w} ${CHART.h}`} role="img" aria-label="Media 3 darts pe ediții">
+        {ticks.map((tick) => (
+          <g key={tick}>
+            <line className="grid" x1={CHART.left} x2={CHART.w - CHART.right} y1={y(tick)} y2={y(tick)} />
+            <text className="axis" x={CHART.left - 8} y={y(tick) + 4} textAnchor="end">{tick}</text>
+          </g>
+        ))}
+        {points.map((point) => <text key={point.edition.edition} className="axis" x={x(point.index)} y={CHART.h - 8} textAnchor="middle">{point.edition.short}</text>)}
+        {segments.map((segment) => (
+          <polyline key={segment[0].index} className="line" points={segment.map((p) => `${x(p.index)},${y(p.result.three_darts_average)}`).join(' ')} />
+        ))}
+        {points.filter((point) => point.result).map((point) => (
+          <g key={point.edition.edition}>
+            <circle className="dot" cx={x(point.index)} cy={y(point.result.three_darts_average)} r="5" />
+            <text className="value" x={x(point.index)} y={y(point.result.three_darts_average) - 12} textAnchor="middle">{formatNumber(point.result.three_darts_average, 1)}</text>
+            <circle
+              className="hit" cx={x(point.index)} cy={y(point.result.three_darts_average)} r="20"
+              onMouseMove={(event) => show(event, <><b>{point.edition.label}</b><span>Medie 3 darts: {formatNumber(point.result.three_darts_average, 2)}</span><span>Media primelor 9: {formatNumber(point.result.first_9_average, 2)}</span></>)}
+            />
+          </g>
+        ))}
+        {points.filter((point) => !point.result).map((point) => (
+          <text key={point.edition.edition} className="axis faint" x={x(point.index)} y={CHART.top + innerH - 6} textAnchor="middle">absent</text>
+        ))}
+      </svg>
+      <Tooltip tip={tip} />
+    </div>
+  )
+}
+
+function PointsChart({ player }) {
+  const [tip, show, hide] = useTooltip()
+  const max = Math.max(...Object.values(player.byEdition).map((result) => result.points))
+  const hi = Math.ceil(max / 25) * 25
+  const innerW = CHART.w - CHART.left - CHART.right
+  const innerH = CHART.h - CHART.top - CHART.bottom
+  const slot = innerW / editions.length
+  const barW = Math.min(44, slot * 0.5)
+  const scale = (value) => (value / hi) * innerH
+  const base = CHART.top + innerH
+  const ticks = Array.from({ length: hi / 25 + 1 }, (_, i) => i * 25)
+
+  return (
+    <div className="chart" onMouseLeave={hide}>
+      <svg viewBox={`0 0 ${CHART.w} ${CHART.h}`} role="img" aria-label="Puncte pe ediții, împărțite în puncte din loc și bonusuri">
+        {ticks.map((tick) => (
+          <g key={tick}>
+            <line className={tick === 0 ? 'baseline' : 'grid'} x1={CHART.left} x2={CHART.w - CHART.right} y1={base - scale(tick)} y2={base - scale(tick)} />
+            <text className="axis" x={CHART.left - 8} y={base - scale(tick) + 4} textAnchor="end">{tick}</text>
+          </g>
+        ))}
+        {editions.map((edition, index) => {
+          const result = player.byEdition[edition.edition]
+          const cx = CHART.left + slot * index + slot / 2
+          const x0 = cx - barW / 2
+          if (!result) {
+            return (
+              <g key={edition.edition}>
+                <text className="axis" x={cx} y={CHART.h - 8} textAnchor="middle">{edition.short}</text>
+                <text className="axis faint" x={cx} y={base - 6} textAnchor="middle">absent</text>
+              </g>
+            )
+          }
+          const placeH = scale(result.placement)
+          const bonusH = Math.max(scale(result.bonus) - 2, 0)
+          const bonusTop = base - placeH - 2 - bonusH
+          const r = Math.min(4, bonusH)
+          return (
+            <g key={edition.edition}>
+              <rect className="bar-place" x={x0} y={base - placeH} width={barW} height={placeH} />
+              <path className="bar-bonus" d={`M${x0},${bonusTop + bonusH} V${bonusTop + r} Q${x0},${bonusTop} ${x0 + r},${bonusTop} H${x0 + barW - r} Q${x0 + barW},${bonusTop} ${x0 + barW},${bonusTop + r} V${bonusTop + bonusH} Z`} />
+              <text className="value" x={cx} y={bonusTop - 7} textAnchor="middle">{formatNumber(result.points)}</text>
+              <text className="axis" x={cx} y={CHART.h - 8} textAnchor="middle">{edition.short}</text>
+              <rect
+                className="hit" x={cx - slot / 2} y={CHART.top - 20} width={slot} height={innerH + 20}
+                onMouseMove={(event) => show(event, <><b>{edition.label} · locul {result.rank_final}</b><span><i className="swatch swatch-place" />Loc: {formatNumber(result.placement)}</span><span><i className="swatch swatch-bonus" />Bonusuri: {formatNumber(result.bonus)}</span><span>Total: {formatNumber(result.points)}</span></>)}
+              />
+            </g>
+          )
+        })}
+      </svg>
+      <Tooltip tip={tip} />
+    </div>
+  )
+}
+
+/* ---------- player ---------- */
+
+function PlayerPage({ name }) {
+  const standing = standingOf(name)
+  if (!standing) {
+    return (
+      <main className="container page">
+        <a className="back" href="#clasament"><ArrowLeft size={16} /> Clasament general</a>
+        <p className="empty">Jucătorul „{name}” nu a fost găsit.</p>
+      </main>
+    )
+  }
+
+  const matches = playerMatches(standing.name)
+  const wins = matches.filter((match) => match.won).length
+  const losses = matches.length - wins
+  const averages = matches.map((match) => match.own.avg).filter((value) => value != null)
+  const bestMatchAvg = averages.length ? Math.max(...averages) : null
+  const h2h = [...matches.reduce((map, match) => {
+    const key = keyOf(match.opponent.name)
+    const row = map.get(key) ?? { name: match.opponent.name, wins: 0, losses: 0, legsFor: 0, legsAgainst: 0 }
+    row.wins += match.won ? 1 : 0
+    row.losses += match.won ? 0 : 1
+    row.legsFor += match.own.score ?? 0
+    row.legsAgainst += match.opponent.score ?? 0
+    map.set(key, row)
+    return map
+  }, new Map()).values()].sort((a, b) => b.wins + b.losses - (a.wins + a.losses) || b.wins - a.wins)
+
+  // match_no follows play order within a bracket; the grand final has none, so it goes last
+  const order = (match) => match.match_no ?? 999
+  const grouped = editions
+    .slice()
+    .reverse()
+    .map((edition) => ({
+      edition,
+      matches: matches
+        .filter((match) => match.edition.edition === edition.edition)
+        .sort((a, b) => b.round_index + (b.side === 'L' ? 0.5 : 0) - (a.round_index + (a.side === 'L' ? 0.5 : 0)) || order(b) - order(a)),
+    }))
+    .filter((group) => group.matches.length)
+
+  return (
+    <main className="container page">
+      <a className="back" href="#clasament"><ArrowLeft size={16} /> Clasament general</a>
+
+      <section className="player-head">
+        <Avatar name={standing.name} size="xl" place={standing.rank} />
+        <div className="player-title">
+          <p className="kicker">Fișa jucătorului · Sezon 2026</p>
+          <h1>{standing.name}</h1>
+          <p className="muted">{standing.tournaments}/{editions.length} ediții · {standing.wins ? `${standing.wins} ${standing.wins === 1 ? 'titlu' : 'titluri'} · ` : ''}{standing.podiums} {standing.podiums === 1 ? 'podium' : 'podiumuri'} · cel mai bun loc: {Number.isFinite(standing.bestPlace) ? standing.bestPlace : '—'}</p>
+        </div>
+        <div className="player-rank">
+          <span className="label">Loc în clasament</span>
+          <strong>#{standing.rank} <Movement value={standing.movement} /></strong>
+          <span>{formatNumber(standing.points)} puncte{standing.gap ? ` · −${formatNumber(standing.gap)} față de lider` : ''}</span>
+        </div>
+      </section>
+
+      <section className="kpis kpis-row">
+        <div><strong>{wins}–{losses}</strong><span>victorii – înfrângeri</span></div>
+        <div><strong>{matches.length ? `${Math.round((wins / matches.length) * 100)}%` : '—'}</strong><span>meciuri câștigate</span></div>
+        <div><strong>{formatNumber(standing.average, 2)}</strong><span>medie pe sezon</span></div>
+        <div><strong>{bestMatchAvg == null ? '—' : formatNumber(bestMatchAvg, 2)}</strong><span>cea mai bună medie într-un meci</span></div>
+        <div><strong>{standing.oneEighties}</strong><span>aruncări de 180</span></div>
+        <div><strong>{standing.highFinish || '—'}</strong><span>high finish</span></div>
+      </section>
+
+      <section className="chart-grid">
+        <article className="panel">
+          <header><h3>Puncte pe ediții</h3><Legend /></header>
+          <PointsChart player={standing} />
+        </article>
+        <article className="panel">
+          <header><h3>Media 3 darts pe ediții</h3><p className="muted">Media din fiecare turneu</p></header>
+          <AverageChart player={standing} />
+        </article>
+      </section>
+
+      <section className="panel">
+        <header><h3>Rezultate pe ediții</h3></header>
+        <ResultsTable
+          label="Rezultate pe ediții"
+          firstColumn="Ediție"
+          rows={editions.filter((edition) => standing.byEdition[edition.edition]).map((edition) => ({
+            key: edition.edition,
+            result: standing.byEdition[edition.edition],
+            title: <a className="player-link" href={`#editia-${edition.edition}`}>{edition.label}</a>,
+            subtitle: `${formatDate(edition.date)} · ${edition.venue}`,
+          }))}
+        />
+      </section>
+
+      <section className="two-col">
+        <article className="panel">
+          <header><h3>Head to head</h3><p className="muted">Meciuri jucate, fără bye-uri</p></header>
+          <div className="table h2h-table" role="table">
+            <div className="tr th" role="row"><span>Adversar</span><span className="num">V–Î</span><span className="num">Legs</span></div>
+            {h2h.map((row) => (
+              <div className="tr" role="row" key={row.name}>
+                <span className="name-cell"><PlayerLink name={row.name} /></span>
+                <span className="num"><span className={`record ${row.wins > row.losses ? 'pos' : row.wins < row.losses ? 'neg' : ''}`}>{row.wins}–{row.losses}</span></span>
+                <span className="num muted">{row.legsFor}–{row.legsAgainst}</span>
               </div>
-              <div className="results-table">
-                <div className="results-head"><span>LOC</span><span>JUCĂTOR</span><span>PUNCTE</span><span>AVG.</span><span>180</span><span>HIGH FINISH</span></div>
-                {currentResults.map((player) => (
-                  <div className="result-row" key={player.name}>
-                    <span className={`place-badge place-badge-${placeBadge(player.rank_final)}`}>{player.rank_final ?? '—'}</span>
-                    <button className="result-name player-link" type="button" onClick={() => openPlayer(player.name)}>{player.name}</button>
-                    <strong>{formatNumber(player.points)}</strong>
-                    <span>{formatNumber(player.three_darts_average)}</span>
-                    <span className={player.score_180s ? 'stat-hot' : ''}>{player.score_180s || '—'}</span>
-                    <span className={player.high_finish > 100 ? 'stat-hot' : ''}>{player.high_finish || '—'}</span>
+            ))}
+            {!h2h.length && <p className="empty">Nu există meciuri înregistrate.</p>}
+          </div>
+        </article>
+
+        <article className="panel">
+          <header><h3>Istoric meciuri</h3><p className="muted">De la cea mai recentă ediție</p></header>
+          <div className="history">
+            {grouped.map((group) => (
+              <div key={group.edition.edition}>
+                <h4 className="history-edition">{group.edition.label} <small>{formatShortDate(group.edition.date)}</small></h4>
+                {group.matches.map((match) => (
+                  <div className="history-row" key={match.match_id}>
+                    <span className={`result-pill ${match.won ? 'win' : 'loss'}`} title={match.won ? 'Victorie' : 'Înfrângere'}>{match.won ? 'V' : 'Î'}</span>
+                    <span className="history-main">
+                      <span>vs <PlayerLink name={match.opponent.name} /></span>
+                      <small>{match.round_name}{match.own.avg != null ? ` · medie ${formatNumber(match.own.avg, 2)} vs ${match.opponent.avg == null ? '—' : formatNumber(match.opponent.avg, 2)}` : ''}</small>
+                    </span>
+                    <b className="num">{match.own.score ?? '—'}–{match.opponent.score ?? '—'}</b>
                   </div>
                 ))}
               </div>
-            </div>
+            ))}
+            {!grouped.length && <p className="empty">Nu există meciuri înregistrate.</p>}
           </div>
-        </section>
-
-        <section className="gallery-section container section">
-          <div className="gallery-copy">
-            <p className="eyebrow">DIN SPATELE TABLEI</p>
-            <h2>Focus.<br /><em>Fire.</em><br />Fellowship.</h2>
-            <p>Alpha Darts are casă nouă: o zonă de joc amenajată pentru seri de darts, meciuri și comunitate.</p>
-            <div className="venue-credit">
-              <div className="venue-credit-icon"><MapPin size={19} /></div>
-              <div><span>LOCAȚIA NOASTRĂ</span><strong>Silvana Caffe-Pub</strong><small>Complex Cedonia, Sibiu</small></div>
-            </div>
-          </div>
-          <div className="venue-content">
-            <div className="gallery-grid">
-              <img className="gallery-large" src="/images/silvana-darts-lanes.jpeg" alt="Zona de darts de la Silvana Caffe-Pub" />
-              <img src="/images/silvana-darts-play.jpeg" alt="Jucători Alpha Darts la Silvana Caffe-Pub" />
-              <img src="/images/silvana-darts-wide.jpeg" alt="Atmosfera de joc la Silvana Caffe-Pub" />
-            </div>
-            <div className="venue-partner-card">
-              <div className="partner-card-copy"><span>PARTENERI LOCAȚIE</span><h3>Aceeași casă.<br /><em>Două specializări.</em></h3><p>Mulțumim echipei care a pus la dispoziție infrastructura și echipamentele de darts pentru comunitatea Alpha Darts Sibiu.</p></div>
-              <div className="partner-links">
-                <a href="https://www.facebook.com/profile.php?id=100057303765565" target="_blank" rel="noreferrer">Silvana Caffe-Pub <ExternalLink size={15} /></a>
-                <a href="https://www.facebook.com/profile.php?id=61567108509858" target="_blank" rel="noreferrer">Private Society Events <ExternalLink size={15} /></a>
-              </div>
-            </div>
-          </div>
-        </section>
-
-        <section id="regulament" className="rules-section">
-          <div className="container rules-layout">
-            <div><p className="eyebrow">REGULAMENT CLASAMENT</p><h2>Fiecare <em>punct</em><br />se câștigă.</h2></div>
-            <div className="rules-content">
-              <p>Punctajul anual include poziția finală din fiecare ediție și bonusurile obținute la masă. Participanții primesc puncte; absențele nu punctează.</p>
-              <div className="rule-pills"><span><Trophy size={15} /> poziție finală</span><span><Flame size={15} /> +10 / 180</span><span><Target size={15} /> finish 100+</span><span><Zap size={15} /> avg. 3 darts / 10</span></div>
-              <div className="point-scale"><span>1 <b>100</b></span><span>2 <b>80</b></span><span>3 <b>70</b></span><span>4 <b>60</b></span><span>5–8 <b>45</b></span><span>9–16 <b>30</b></span><span>17–32 <b>20</b></span><span>33+ <b>10</b></span></div>
-            </div>
-          </div>
-        </section>
-      </main>
-
-      <footer className="footer container">
-        <img src="/images/alpha-logo.png" alt="Alpha Darts Sibiu" />
-        <p>ALPHA DARTS SIBIU · LIGA 2026</p>
-        <a href="#acasa">Înapoi sus <ArrowUpRight size={15} /></a>
-      </footer>
-    </div>
+        </article>
+      </section>
+    </main>
   )
 }
 
-export default App
+/* ---------- rules ---------- */
+
+function RulesPage() {
+  const example = editionResults(latestEdition).slice(0, 2)
+  return (
+    <main className="container page rules">
+      <p className="kicker">Regulament clasament</p>
+      <h1>Cum se calculează punctele</h1>
+      <p className="lede">Fiecare participare aduce puncte. Totalul unei ediții este suma dintre punctele pentru locul final și trei bonusuri care răsplătesc performanța la tablă. Absențele nu punctează.</p>
+
+      <section className="rules-grid">
+        <article className="panel">
+          <header><h3>1. Puncte pentru locul final</h3></header>
+          <div className="scale">
+            {POINT_SCALE.map((step) => <div key={step.label}><span>Locul {step.label}</span><b>{step.points}</b></div>)}
+          </div>
+        </article>
+        <article className="panel">
+          <header><h3>2. Bonusuri</h3></header>
+          <ul className="bonus-list">
+            <li><b>+10</b><span>pentru fiecare <strong>180</strong> aruncat</span></li>
+            <li><b>finish ÷ 10</b><span>pentru cel mai mare <strong>finish de 100+</strong> (ex. 120 → +12)</span></li>
+            <li><b>medie ÷ 10</b><span>din <strong>media 3 darts</strong> a turneului (ex. 55,00 → +5,5)</span></li>
+          </ul>
+        </article>
+      </section>
+
+      <section className="panel">
+        <header><h3>Exemplu: {latestEdition.label}</h3><p className="muted">Bonusurile pot răsturna ordinea: locul 2 poate lua mai multe puncte decât câștigătorul.</p></header>
+        <div className="example-grid">
+          {example.map((player) => (
+            <div className="detail-card" key={player.name}>
+              <span className="label">{player.name}</span>
+              <Breakdown result={player} />
+            </div>
+          ))}
+        </div>
+      </section>
+    </main>
+  )
+}
+
+/* ---------- app ---------- */
+
+export default function App() {
+  const [route, setRoute] = useState(parseHash)
+  useEffect(() => {
+    const onHash = () => setRoute(parseHash())
+    window.addEventListener('hashchange', onHash)
+    return () => window.removeEventListener('hashchange', onHash)
+  }, [])
+  useEffect(() => {
+    if (route.view === 'home' && route.anchor === 'clasament') document.getElementById('clasament')?.scrollIntoView()
+    else window.scrollTo({ top: 0 })
+  }, [route])
+
+  return (
+    <div className="app">
+      <Header route={route} />
+      {route.view === 'home' && <main><SeasonOverview /><StandingsTable /></main>}
+      {route.view === 'edition' && <EditionPage key={route.edition} editionNumber={route.edition} />}
+      {route.view === 'player' && <PlayerPage key={route.player} name={route.player} />}
+      {route.view === 'rules' && <RulesPage />}
+      <Footer />
+    </div>
+  )
+}
